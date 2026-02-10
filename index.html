@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Starry Night – Procedural Variations</title>
+    <style>
+        html,
+        body {
+            margin: 0;
+            background: #19191a;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100%;
+            gap: 10px;
+        }
+
+        canvas {
+            border: 5px solid rgb(58, 58, 58);
+            background: #08101a;
+            border-radius: 12px;
+        }
+
+        button {
+            cursor: pointer;
+        }
+
+        p {
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            font-size: small;
+            font-style: italic;
+        }
+
+        a {
+            color: rgb(0, 140, 255);
+        }
+    </style>
+</head>
+
+<body>
+
+    <button id="randomize">Randomize Painting</button>
+    <canvas id="c"></canvas>
+    <p>Truly inspired by <a href="https://en.wikipedia.org/wiki/The_Starry_Night">Van Gogh's Starry Night Painting</a>
+    </p>
+
+    <script>
+        // config
+        const W = 300;
+        const H = 200;
+        const CELL = 2;
+        const STROKES_PER_CELL = 6;
+        const STROKE_LEN = 4;
+        const STROKES_PER_FRAME = 250;
+
+        // canvas
+        const canvas = document.getElementById("c");
+        canvas.width = W;
+        canvas.height = H;
+        const ctx = canvas.getContext("2d");
+        ctx.lineCap = "round";
+
+        // DETERMINISTIC PRNG
+        function mulberry32(seed) {
+            return function () {
+                let t = seed += 0x6D2B79F5;
+                t = Math.imul(t ^ t >>> 15, t | 1);
+                t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+                return ((t ^ t >>> 14) >>> 0) / 4294967296;
+            };
+        }
+
+        // load image
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        // img.src =
+        //     "https://upload.wikimedia.org/wikipedia/commons/thumb/e/ea/Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg/960px-Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg";
+        img.src = "/starrynight-by-van-gogh.webp";
+
+        let data, theta;
+
+        img.onload = () => {
+            const off = document.createElement("canvas");
+            off.width = W;
+            off.height = H;
+            const octx = off.getContext("2d");
+            octx.drawImage(img, 0, 0, W, H);
+
+            const imgData = octx.getImageData(0, 0, W, H);
+            data = imgData.data;
+
+            const gray = new Float32Array(W * H);
+            theta = new Float32Array(W * H);
+
+            // grayscale
+            for (let i = 0; i < W * H; i++) {
+                const r = data[i * 4];
+                const g = data[i * 4 + 1];
+                const b = data[i * 4 + 2];
+                gray[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+            }
+
+            // structure tensor
+            for (let y = 1; y < H - 1; y++) {
+                for (let x = 1; x < W - 1; x++) {
+                    const i = x + y * W;
+                    const gx = gray[i + 1] - gray[i - 1];
+                    const gy = gray[i + W] - gray[i - W];
+                    theta[i] = 0.5 * Math.atan2(2 * gx * gy, gx * gx - gy * gy);
+                }
+            }
+
+            paintWithSeed(1);
+        };
+
+        // stroke generation
+        function generateStrokes(seed) {
+            const rand = mulberry32(seed);
+            const strokes = [];
+
+            for (let y = 0; y < H; y += CELL) {
+                for (let x = 0; x < W; x += CELL) {
+                    const i = x + y * W;
+                    const baseAngle = theta[i];
+
+                    const r = data[i * 4];
+                    const g = data[i * 4 + 1];
+                    const b = data[i * 4 + 2];
+
+                    for (let k = 0; k < STROKES_PER_CELL; k++) {
+                        const jitterX = (rand() - 0.5) * CELL;
+                        const jitterY = (rand() - 0.5) * CELL;
+
+                        const angle = baseAngle + (rand() - 0.5) * 0.45;
+                        const len = STROKE_LEN * (0.4 + rand() * 1.3);
+
+                        strokes.push({
+                            x: x + jitterX,
+                            y: y + jitterY,
+                            dx: Math.cos(angle) * len,
+                            dy: Math.sin(angle) * len,
+                            width: 0.4 + rand() * 1.2,
+                            color: `rgb(${r},${g},${b})`
+                        });
+                    }
+                }
+            }
+
+            // shuffle
+            for (let i = strokes.length - 1; i > 0; i--) {
+                const j = Math.floor(rand() * (i + 1));
+                [strokes[i], strokes[j]] = [strokes[j], strokes[i]];
+            }
+
+            return strokes;
+        }
+
+        // paint animation
+        let animId = null;
+
+        function paintWithSeed(seed) {
+            if (animId) cancelAnimationFrame(animId);
+
+
+            const strokes = generateStrokes(seed);
+
+            let index = 0;
+
+            function frame() {
+                for (let i = 0; i < STROKES_PER_FRAME; i++) {
+                    if (index >= strokes.length) return;
+
+                    const s = strokes[index++];
+                    ctx.strokeStyle = s.color;
+                    ctx.lineWidth = s.width;
+
+                    ctx.beginPath();
+                    ctx.moveTo(s.x - s.dx, s.y - s.dy);
+                    ctx.lineTo(s.x + s.dx, s.y + s.dy);
+                    ctx.stroke();
+                }
+                animId = requestAnimationFrame(frame);
+            }
+
+            frame();
+        }
+
+        // button
+        let seedCounter = 2;
+        document.getElementById("randomize").onclick = () => {
+            paintWithSeed(seedCounter++);
+        };
+    </script>
+
+</body>
+
+</html>
